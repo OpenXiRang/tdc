@@ -5,8 +5,8 @@
   "design_name": "tdc",
   "description": "",
   "root_path": "/tmp/syn",
-  "created_at": "2026-12-08T18:07:40.265648+00:00",
-  "updated_at": "2026-12-08T18:07:40.265648+00:00",
+  "created_at": "2026-12-09T04:16:56.611429+00:00",
+  "updated_at": "2026-12-09T04:16:56.611429+00:00",
   "base_design": {
     "pdk": "ics55",
     "pdk_root": "/home/runner/.local/share/ecc/pdks/icsprout55/v1.10.102",
@@ -44,8 +44,8 @@
       "start_step": "Synth",
       "end_step": "Synth",
       "status": "success",
-      "created_at": "2026-12-08T18:07:40.265648+00:00",
-      "updated_at": "2026-12-08T18:07:56.275470+00:00",
+      "created_at": "2026-12-09T04:16:56.611429+00:00",
+      "updated_at": "2026-12-09T04:17:18.898096+00:00",
       "parameter_patch": {},
       "metrics_summary": {},
       "step_metrics": {}
