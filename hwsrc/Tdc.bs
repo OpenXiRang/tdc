@@ -1,0 +1,96 @@
+package Tdc(
+  TdcCfg(..),
+  TdcIfc(..),
+  mkTdc
+) where
+
+import qualified Vector
+import qualified List
+import ConfigReg
+import RegIf
+import TdcRegs
+
+struct TdcCfg =
+  fineTaps :: Bool
+
+interface (TdcIfc :: # -> # -> # -> *) aw dw channels =
+  regs :: RegIf aw dw
+  irq  :: Bool {-# always_ready #-}
+
+therm2bin :: Bit 16 -> Bit 8
+therm2bin th =
+  let bits :: Vector.Vector 16 (Bit 1) = unpack th
+  in Vector.foldl (\ acc b -> acc + zeroExtend b) (0 :: Bit 8) bits
+
+mkCRegPair :: (IsModule m c, Bits a sa) => a -> m (Reg a, Reg a)
+mkCRegPair v = do
+  arr :: Array (Reg a) <- mkCReg 2 v
+  return (primSelectFn noPosition arr 0, primSelectFn noPosition arr 1)
+
+mkTdc :: (IsModule m c, Mul (TDiv dw 8) 8 dw, Add _a 8 aw, Add _w0 32 dw) =>
+         TdcCfg -> m (TdcIfc aw dw channels)
+mkTdc cfg =
+  module
+    r :: TdcRegsIfc aw dw <- liftModule mkTdcRegs
+
+    let nCh :: Integer = valueOf channels
+        nc16 :: Bit 16 = fromInteger nCh
+
+    coarseMem :: Vector.Vector channels (Reg (Bit 32)) <- Vector.replicateM (mkConfigReg 0)
+    fineMem   :: Vector.Vector channels (Reg (Bit 8))  <- Vector.replicateM (mkConfigReg 0)
+    tickR   :: Reg (Bit 32) <- mkConfigReg 0
+    hitCntR :: Reg (Bit 8)  <- mkConfigReg 0
+    rdyR    :: Reg Bool     <- mkConfigReg False
+
+    (hitP0, hitP1) <- mkCRegPair False
+    (hitV0, hitV1) <- mkCRegPair (0 :: Bit 32)
+
+    let curC :: Bit 32 =
+          List.foldr (\ i acc -> if r.ch_sel == fromInteger i then readReg ((Vector.!!) coarseMem i) else acc) 0 (List.upto 0 (nCh - 1))
+        curF :: Bit 8 =
+          List.foldr (\ i acc -> if r.ch_sel == fromInteger i then readReg ((Vector.!!) fineMem i) else acc) 0 (List.upto 0 (nCh - 1))
+        rf :: RegIf aw dw =
+          interface RegIf
+            access req = do
+              let a :: Bit 8 = truncate req.addr
+              if req.write && a == 0x08 && r.ctrl[0:0] == 1 then action
+                hitP1 := True
+                hitV1 := truncate req.wdata
+              else noAction
+              r.regs.access req
+
+    rules
+      {-# ASSERT fire when enabled #-}
+      {-# ASSERT no implicit conditions #-}
+      "drive_regs": when True ==> action
+        r.arch_id_in 0x06000074
+        r.cap_in ((0 :: Bit 15) ++ pack cfg.fineTaps ++ nc16)
+        r.version_in 0x00010000
+        r.coarse_ts_in curC
+        r.fine_ts_in (if cfg.fineTaps then zeroExtend curF else 0)
+        r.sts_in ((0 :: Bit 16) ++ hitCntR ++ (0 :: Bit 6) ++ pack rdyR ++ pack rdyR)
+
+      "step_tdc": when True ==> action
+        if r.ctrl[2:2] == 1 then action
+          tickR   := 0
+          hitCntR := 0
+          rdyR    := False
+        else action
+          if r.ctrl[0:0] == 1 then tickR := tickR + 1 else noAction
+          if hitP0 then action
+            hitP0 := False
+            let hv :: Bit 32 = hitV0
+                ch :: Bit 8 = hv[7:0]
+                ft :: Bit 8 = if cfg.fineTaps then therm2bin hv[23:8] else 0
+            List.joinActions (List.map (\ i ->
+              if ch == fromInteger i then action
+                ((Vector.!!) coarseMem i) := tickR
+                ((Vector.!!) fineMem i)   := ft
+              else noAction) (List.upto 0 (nCh - 1)))
+            hitCntR := hitCntR + 1
+            rdyR    := True
+          else noAction
+
+    interface
+      regs = rf
+      irq  = rdyR && r.ctrl[1:1] == 1
